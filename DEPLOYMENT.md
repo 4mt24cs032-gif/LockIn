@@ -9,6 +9,19 @@ LockIn is split into two deployable parts:
 
 > **Vercel cannot host the backend as-is.** Vercel Functions do not provide a persistent Socket.IO server, `node-cron` scheduler, or durable local uploads. Deploying the API to a persistent Node host and pointing Vercel at it is the supported setup in this repository.
 
+## Live deployment
+
+| Part | URL |
+|---|---|
+| Frontend (Vercel) | https://lockin-blush-phi.vercel.app |
+| API (Render) | https://lockin-api-k23k.onrender.com |
+| Health check | https://lockin-api-k23k.onrender.com/api/health |
+| Database | MongoDB Atlas — database `lockin`, seeded with demo data |
+
+Demo accounts: `admin@lockin.com` / `Admin@123` and `alice@university.edu` / `Student@123`.
+
+The Render service is defined in `render.yaml` (root directory `backend`, Node 22, free plan). Pushes to `main` redeploy it automatically; Vercel currently needs a manual redeploy (`vercel --prod` or the dashboard) because the GitHub integration is not installed on the Vercel project.
+
 The repository already contains:
 
 - `vercel.json` — builds `frontend/`, outputs `frontend/dist`, and rewrites all routes to `index.html` for the SPA.
