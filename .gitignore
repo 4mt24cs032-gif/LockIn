@@ -9,6 +9,11 @@ backend/.env
 frontend/.env
 .env.local
 .env.*.local
+.env.production
+.env.development
+
+# Vercel local project metadata
+.vercel/
 
 # Production builds
 frontend/dist/
