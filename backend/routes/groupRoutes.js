@@ -21,6 +21,8 @@ const {
   getGroupMembers,
   createAnnouncement,
   getMyGroups,
+  getInviteCandidates,
+  inviteToGroup,
 } = require('../controllers/groupController');
 
 const router = express.Router();
@@ -84,5 +86,17 @@ router.put('/:id/join-requests/:requestId', protect, respondToJoinRequest);
 
 // POST /api/groups/:id/announcements      → create announcement (admin only)
 router.post('/:id/announcements', protect, createAnnouncement);
+
+// GET  /api/groups/:id/invite-candidates  → students who can be invited (admin only)
+router.get('/:id/invite-candidates', protect, getInviteCandidates);
+
+// POST /api/groups/:id/invite             → invite/add a student directly (admin only)
+router.post(
+  '/:id/invite',
+  protect,
+  body('userId').isMongoId().withMessage('A valid student id is required'),
+  runValidation,
+  inviteToGroup
+);
 
 module.exports = router;

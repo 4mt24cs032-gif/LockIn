@@ -2,6 +2,10 @@
   "name": "lockin",
   "version": "1.0.0",
   "description": "LockIn - Student Collaboration Platform (MERN)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/4mt24cs201-cmd/LockIn.git"
+  },
   "scripts": {
     "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
     "dev:backend": "cd backend && node server.js",

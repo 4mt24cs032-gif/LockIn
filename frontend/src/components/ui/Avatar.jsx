@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { getAssetUrl } from '../../utils/helpers';
 
 const SIZE_CLASSES = {
   xs: 'h-6 w-6 text-[10px]',
@@ -48,7 +49,7 @@ export function Avatar({
       >
         {showImage ? (
           <img
-            src={src}
+            src={getAssetUrl(src)}
             alt={alt || name || 'User avatar'}
             onError={() => setImgError(true)}
             className="h-full w-full object-cover"

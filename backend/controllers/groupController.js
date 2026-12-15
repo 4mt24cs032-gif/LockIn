@@ -6,26 +6,108 @@ const fs = require('fs');
 const Group = require('../models/Group');
 const GroupJoinRequest = require('../models/GroupJoinRequest');
 const Material = require('../models/Material');
+const Post = require('../models/Post');
+const Task = require('../models/Task');
+const Conversation = require('../models/Conversation');
+const Message = require('../models/Message');
 const Notification = require('../models/Notification');
+const User = require('../models/User');
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
 /**
- * Return the member sub-document for `userId` in `group.members`, or null.
+ * Extract the user id from a member entry, whether `user` is a raw ObjectId,
+ * a populated User document, or the member entry itself.
  */
-function findMember(group, userId) {
-  return group.members.find((m) => m.user.toString() === userId.toString()) || null;
+function memberUserId(member) {
+  if (!member) return null;
+  const raw = member.user !== undefined ? member.user : member;
+  const id = raw && raw._id ? raw._id : raw;
+  return id ? id.toString() : null;
 }
 
 /**
- * Build a Notification document and save it without throwing on error.
+ * Return the member sub-document for `userId` in `group.members`, or null.
+ * Safe for both populated and non-populated members.
+ */
+function findMember(group, userId) {
+  if (!group || !userId) return null;
+  const target = userId.toString();
+  return group.members.find((m) => memberUserId(m) === target) || null;
+}
+
+/**
+ * A user manages a group when they are an admin member OR the original creator.
+ * The creator fallback keeps legacy groups (whose creator was not stored as a
+ * member) working.
+ */
+function isGroupAdmin(group, userId) {
+  const member = findMember(group, userId);
+  if (member && member.role === 'admin') return true;
+
+  const creator = group.creator && group.creator._id ? group.creator._id : group.creator;
+  return !!creator && creator.toString() === userId.toString();
+}
+
+/**
+ * Build a Notification document, save it, and push it to the recipient in
+ * real time without throwing on error.
  */
 async function createNotification({ recipient, type, message, link }) {
   try {
-    await Notification.create({ recipient, type, message, link });
+    const notification = await Notification.create({ recipient, type, message, link });
+    try {
+      const { getIO } = require('../sockets/index');
+      getIO().to(recipient.toString()).emit('new_notification', notification);
+    } catch {
+      // Socket server may not be running (e.g. during tests); notification is
+      // still persisted and will be fetched on next load.
+    }
+    return notification;
   } catch (err) {
     console.error('[createNotification]', err.message);
+    return null;
   }
+}
+
+/**
+ * Keep the group's chat conversation participants in sync with its members so
+ * newly approved/invited members can read and send messages.
+ */
+async function syncGroupConversation(group) {
+  try {
+    const conversation = await Conversation.findOne({ type: 'group', group: group._id });
+    if (!conversation) return;
+
+    const creator = group.creator && group.creator._id ? group.creator._id : group.creator;
+    const participantIds = new Set(
+      group.members.map(memberUserId).filter(Boolean)
+    );
+    if (creator) participantIds.add(creator.toString());
+
+    conversation.participants = Array.from(participantIds);
+    await conversation.save();
+  } catch (err) {
+    console.error('[syncGroupConversation]', err.message);
+  }
+}
+
+/**
+ * Ids of every group admin, always including the creator.
+ */
+function adminIdsOf(group) {
+  const ids = new Set();
+  group.members
+    .filter((m) => m.role === 'admin')
+    .forEach((m) => {
+      const id = memberUserId(m);
+      if (id) ids.add(id);
+    });
+
+  const creator = group.creator && group.creator._id ? group.creator._id : group.creator;
+  if (creator) ids.add(creator.toString());
+
+  return Array.from(ids);
 }
 
 // ─── controllers ────────────────────────────────────────────────────────────
@@ -104,9 +186,23 @@ const getGroups = async (req, res, next) => {
     ]);
 
     const userId = req.user._id.toString();
+    const groupIds = groups.map((g) => g._id);
+    const pendingRequests = groupIds.length
+      ? await GroupJoinRequest.find({
+          group: { $in: groupIds },
+          requester: req.user._id,
+          status: 'pending',
+        })
+          .select('group')
+          .lean()
+      : [];
+    const pendingGroupIds = new Set(pendingRequests.map((r) => r.group.toString()));
+
     const enriched = groups.map((g) => {
       const obj = g.toObject();
-      obj.isJoined = g.members.some((m) => m.user.toString() === userId);
+      obj.isJoined = !!findMember(g, userId);
+      obj.isPending = !obj.isJoined && pendingGroupIds.has(g._id.toString());
+      obj.isAdmin = isGroupAdmin(g, userId);
       return obj;
     });
 
@@ -137,10 +233,22 @@ const getGroupById = async (req, res, next) => {
 
     const userId = req.user._id.toString();
     const memberEntry = findMember(group, userId);
+    const creator = group.creator && group.creator._id ? group.creator._id : group.creator;
+    const isCreator = !!creator && creator.toString() === userId;
 
     const obj = group.toObject();
-    obj.isMember = !!memberEntry;
-    obj.isAdmin = !!(memberEntry && memberEntry.role === 'admin');
+    obj.isMember = !!memberEntry || isCreator;
+    obj.isAdmin = isCreator || !!(memberEntry && memberEntry.role === 'admin');
+
+    if (obj.isMember) {
+      obj.isPending = false;
+    } else {
+      obj.isPending = !!(await GroupJoinRequest.exists({
+        group: group._id,
+        requester: req.user._id,
+        status: 'pending',
+      }));
+    }
 
     return res.status(200).json({ success: true, group: obj });
   } catch (err) {
@@ -159,8 +267,7 @@ const updateGroup = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Group not found' });
     }
 
-    const memberEntry = findMember(group, req.user._id);
-    if (!memberEntry || memberEntry.role !== 'admin') {
+    if (!isGroupAdmin(group, req.user._id)) {
       return res.status(403).json({ success: false, message: 'Only a group admin can update this group' });
     }
 
@@ -206,21 +313,26 @@ const deleteGroup = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Group not found' });
     }
 
-    const memberEntry = findMember(group, req.user._id);
     const isPlatformAdmin = req.user.role === 'admin';
-    const isGroupAdmin = !!(memberEntry && memberEntry.role === 'admin');
+    const isGroupAdminEntry = isGroupAdmin(group, req.user._id);
 
-    if (!isPlatformAdmin && !isGroupAdmin) {
+    if (!isPlatformAdmin && !isGroupAdminEntry) {
       return res.status(403).json({ success: false, message: 'Not authorized to delete this group' });
     }
 
     // Remove related data
+    const groupConversations = await Conversation.find({ type: 'group', group: group._id })
+      .select('_id')
+      .lean();
+    const conversationIds = groupConversations.map((c) => c._id);
+
     await Promise.all([
       Material.deleteMany({ group: group._id }),
       GroupJoinRequest.deleteMany({ group: group._id }),
-      // If Post / Task models exist they can be imported and cleared similarly.
-      // Post.deleteMany({ group: group._id }),
-      // Task.deleteMany({ group: group._id }),
+      Post.deleteMany({ group: group._id }),
+      Task.deleteMany({ group: group._id }),
+      Message.deleteMany({ conversation: { $in: conversationIds } }),
+      Conversation.deleteMany({ _id: { $in: conversationIds } }),
     ]);
 
     await Group.findByIdAndDelete(group._id);
@@ -243,47 +355,64 @@ const joinGroup = async (req, res, next) => {
 
     const userId = req.user._id;
     const alreadyMember = findMember(group, userId);
-    if (alreadyMember) {
+    const creator = group.creator && group.creator._id ? group.creator._id : group.creator;
+    const isCreator = !!creator && creator.toString() === userId.toString();
+
+    if (alreadyMember || isCreator) {
       return res.status(400).json({ success: false, message: 'You are already a member of this group' });
     }
 
     if (group.type === 'Public') {
       group.members.push({ user: userId, role: 'member' });
       await group.save();
+      await syncGroupConversation(group);
 
       // Notify group creator
-      await createNotification({
-        recipient: group.creator,
-        type: 'group_join',
-        message: `${req.user.name} joined your group "${group.name}"`,
-        link: `/groups/${group._id}`,
-      });
+      if (creator && creator.toString() !== userId.toString()) {
+        await createNotification({
+          recipient: creator,
+          type: 'group_join',
+          message: `${req.user.name} joined your group "${group.name}"`,
+          link: `/groups/${group._id}`,
+        });
+      }
 
-      return res.status(200).json({ success: true, message: 'Joined group successfully' });
+      return res
+        .status(200)
+        .json({ success: true, message: 'Joined group successfully', isMember: true, isPending: false });
     }
 
     // Private group – create join request
     const existing = await GroupJoinRequest.findOne({ group: group._id, requester: userId, status: 'pending' });
     if (existing) {
-      return res.status(400).json({ success: false, message: 'You already have a pending join request for this group' });
+      return res.status(400).json({
+        success: false,
+        message: 'You already have a pending request for this group. Wait for an admin to approve it.',
+        isPending: true,
+      });
     }
 
     const joinRequest = await GroupJoinRequest.create({ group: group._id, requester: userId });
 
     // Notify group admin(s)
-    const adminMembers = group.members.filter((m) => m.role === 'admin');
     await Promise.all(
-      adminMembers.map((m) =>
+      adminIdsOf(group).map((adminId) =>
         createNotification({
-          recipient: m.user,
+          recipient: adminId,
           type: 'group_join_request',
-          message: `${req.user.name} requested to join your group "${group.name}"`,
-          link: `/groups/${group._id}/join-requests`,
+          message: `${req.user.name} requested to join your private group "${group.name}"`,
+          link: `/groups/${group._id}?tab=members`,
         })
       )
     );
 
-    return res.status(200).json({ success: true, message: 'Join request sent', joinRequest });
+    return res.status(200).json({
+      success: true,
+      message: 'Join request sent. A group admin must approve it before you can join.',
+      joinRequest,
+      isMember: false,
+      isPending: true,
+    });
   } catch (err) {
     next(err);
   }
@@ -316,8 +445,9 @@ const leaveGroup = async (req, res, next) => {
       }
     }
 
-    group.members = group.members.filter((m) => m.user.toString() !== userId);
+    group.members = group.members.filter((m) => memberUserId(m) !== userId);
     await group.save();
+    await syncGroupConversation(group);
 
     return res.status(200).json({ success: true, message: 'Left group successfully' });
   } catch (err) {
@@ -336,8 +466,7 @@ const getJoinRequests = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Group not found' });
     }
 
-    const memberEntry = findMember(group, req.user._id);
-    if (!memberEntry || memberEntry.role !== 'admin') {
+    if (!isGroupAdmin(group, req.user._id)) {
       return res.status(403).json({ success: false, message: 'Only a group admin can view join requests' });
     }
 
@@ -362,8 +491,7 @@ const respondToJoinRequest = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Group not found' });
     }
 
-    const memberEntry = findMember(group, req.user._id);
-    if (!memberEntry || memberEntry.role !== 'admin') {
+    if (!isGroupAdmin(group, req.user._id)) {
       return res.status(403).json({ success: false, message: 'Only a group admin can respond to join requests' });
     }
 
@@ -389,6 +517,7 @@ const respondToJoinRequest = async (req, res, next) => {
         group.members.push({ user: joinRequest.requester, role: 'member' });
         await group.save();
       }
+      await syncGroupConversation(group);
 
       await createNotification({
         recipient: joinRequest.requester,
@@ -422,8 +551,7 @@ const removeMember = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Group not found' });
     }
 
-    const memberEntry = findMember(group, req.user._id);
-    if (!memberEntry || memberEntry.role !== 'admin') {
+    if (!isGroupAdmin(group, req.user._id)) {
       return res.status(403).json({ success: false, message: 'Only a group admin can remove members' });
     }
 
@@ -439,8 +567,9 @@ const removeMember = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'User is not a member of this group' });
     }
 
-    group.members = group.members.filter((m) => m.user.toString() !== targetId);
+    group.members = group.members.filter((m) => memberUserId(m) !== targetId);
     await group.save();
+    await syncGroupConversation(group);
 
     await createNotification({
       recipient: targetId,
@@ -482,8 +611,7 @@ const createAnnouncement = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Group not found' });
     }
 
-    const memberEntry = findMember(group, req.user._id);
-    if (!memberEntry || memberEntry.role !== 'admin') {
+    if (!isGroupAdmin(group, req.user._id)) {
       return res.status(403).json({ success: false, message: 'Only a group admin can post announcements' });
     }
 
@@ -499,10 +627,10 @@ const createAnnouncement = async (req, res, next) => {
     // Notify all members (excluding the admin who posted)
     const adminId = req.user._id.toString();
     const notifyTargets = group.members
-      .filter((m) => m.user.toString() !== adminId)
+      .filter((m) => memberUserId(m) !== adminId)
       .map((m) =>
         createNotification({
-          recipient: m.user,
+          recipient: memberUserId(m),
           type: 'group_announcement',
           message: `New announcement in "${group.name}": ${text.trim().substring(0, 80)}`,
           link: `/groups/${group._id}`,
@@ -527,19 +655,138 @@ const createAnnouncement = async (req, res, next) => {
  */
 const getMyGroups = async (req, res, next) => {
   try {
-    const groups = await Group.find({ 'members.user': req.user._id })
+    const groups = await Group.find({
+      $or: [{ 'members.user': req.user._id }, { creator: req.user._id }],
+    })
       .populate('creator', 'name profilePicture')
       .sort({ createdAt: -1 });
 
     const userId = req.user._id.toString();
     const enriched = groups.map((g) => {
       const obj = g.toObject();
-      const memberEntry = findMember(g, userId);
-      obj.isAdmin = !!(memberEntry && memberEntry.role === 'admin');
+      obj.isMember = true;
+      obj.isJoined = true;
+      obj.isPending = false;
+      obj.isAdmin = isGroupAdmin(g, userId);
       return obj;
     });
 
     return res.status(200).json({ success: true, groups: enriched });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * GET /api/groups/:id/invite-candidates?search=
+ * Group admin only. Lists students who are not already in the group.
+ */
+const getInviteCandidates = async (req, res, next) => {
+  try {
+    const group = await Group.findById(req.params.id);
+    if (!group) {
+      return res.status(404).json({ success: false, message: 'Group not found' });
+    }
+
+    if (!isGroupAdmin(group, req.user._id)) {
+      return res.status(403).json({ success: false, message: 'Only a group admin can invite members' });
+    }
+
+    const search = (req.query.search || '').trim();
+    const memberIds = group.members.map(memberUserId).filter(Boolean);
+    const creator = group.creator && group.creator._id ? group.creator._id : group.creator;
+    if (creator) memberIds.push(creator.toString());
+
+    const filter = {
+      _id: { $nin: memberIds, $ne: req.user._id },
+      role: { $ne: 'admin' },
+      isBlocked: false,
+    };
+
+    if (search) {
+      filter.$or = [
+        { name: { $regex: search, $options: 'i' } },
+        { email: { $regex: search, $options: 'i' } },
+        { course: { $regex: search, $options: 'i' } },
+      ];
+    }
+
+    const users = await User.find(filter)
+      .select('name email course yearOfStudy profilePicture')
+      .sort({ name: 1 })
+      .limit(20)
+      .lean();
+
+    return res.status(200).json({ success: true, users });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/groups/:id/invite
+ * Group admin only. Adds a student directly to the group and notifies them.
+ * Body: { userId }
+ */
+const inviteToGroup = async (req, res, next) => {
+  try {
+    const group = await Group.findById(req.params.id);
+    if (!group) {
+      return res.status(404).json({ success: false, message: 'Group not found' });
+    }
+
+    if (!isGroupAdmin(group, req.user._id)) {
+      return res.status(403).json({ success: false, message: 'Only a group admin can invite members' });
+    }
+
+    const { userId } = req.body;
+    if (!userId) {
+      return res.status(400).json({ success: false, message: 'A student must be selected' });
+    }
+
+    if (String(userId) === String(req.user._id)) {
+      return res.status(400).json({ success: false, message: 'You are already a member of this group' });
+    }
+
+    if (findMember(group, userId)) {
+      return res.status(400).json({ success: false, message: 'This student is already a member of the group' });
+    }
+
+    const invitee = await User.findById(userId).select('name email isBlocked');
+    if (!invitee) {
+      return res.status(404).json({ success: false, message: 'Student not found' });
+    }
+    if (invitee.isBlocked) {
+      return res.status(400).json({ success: false, message: 'This student account is blocked' });
+    }
+
+    group.members.push({ user: invitee._id, role: 'member' });
+    await group.save();
+
+    // If they already asked to join, treat the invite as an approval.
+    await GroupJoinRequest.updateMany(
+      { group: group._id, requester: invitee._id, status: 'pending' },
+      { $set: { status: 'approved' } }
+    );
+
+    await syncGroupConversation(group);
+
+    await createNotification({
+      recipient: invitee._id,
+      type: 'group_invite',
+      message: `${req.user.name} invited you to join "${group.name}"`,
+      link: `/groups/${group._id}`,
+    });
+
+    const updated = await Group.findById(group._id)
+      .populate('creator', 'name profilePicture')
+      .populate('members.user', 'name profilePicture course');
+
+    return res.status(200).json({
+      success: true,
+      message: `${invitee.name} was added to the group`,
+      group: updated,
+    });
   } catch (err) {
     next(err);
   }
@@ -559,4 +806,6 @@ module.exports = {
   getGroupMembers,
   createAnnouncement,
   getMyGroups,
+  getInviteCandidates,
+  inviteToGroup,
 };

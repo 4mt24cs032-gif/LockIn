@@ -1,6 +1,8 @@
 # 🔒 LockIn — Student Collaboration Platform
 
 > **Study together. Stay locked in.**
+>
+> Repository: [github.com/4mt24cs201-cmd/LockIn](https://github.com/4mt24cs201-cmd/LockIn)
 
 LockIn is a full-stack student collaboration platform built with the **MERN** stack (MongoDB, Express, React, Node.js). It seamlessly combines:
 - 👥 **Study Groups** (like Discord servers with public/private circles, announcements & embedded chat)
@@ -42,6 +44,8 @@ Ensure MongoDB is running locally. You can verify connection in **MongoDB Compas
 ```
 mongodb://127.0.0.1:27017
 ```
+
+> **Local MongoDB vs MongoDB Atlas:** Compass is only a GUI client — it can connect to either a local server or Atlas. This repo is pre-configured for a **local** server. For deployment, create a free Atlas cluster and replace `MONGO_URI` in `backend/.env` with the Atlas connection string (also allow your host's IP in Atlas Network Access), because a deployed backend cannot reach `127.0.0.1` on your laptop.
 
 ### 2. Install All Dependencies
 From the repository root directory:
@@ -86,6 +90,16 @@ Visit the app in your browser at: **`http://localhost:5173`**
 
 ---
 
+## ☁️ Deployment
+
+The React client is **Vercel-ready**: `vercel.json` builds `frontend/`, publishes `frontend/dist`, and rewrites all routes to `index.html` for client-side routing.
+
+Vercel hosts the static frontend only. The Express + Socket.IO backend needs a persistent Node host (Render, Railway, or Fly.io) because it uses WebSockets, `node-cron`, and local uploads. Point Vercel at that backend with `VITE_API_URL` and `VITE_SOCKET_URL`.
+
+Step-by-step instructions, environment variables, Atlas setup, and troubleshooting are in **[DEPLOYMENT.md](DEPLOYMENT.md)**.
+
+---
+
 ## 🔑 Demo Accounts
 
 All student accounts use password: **`Student@123`**  
@@ -121,6 +135,7 @@ The platform admin account uses password: **`Admin@123`**
 ### 3. Study Groups
 - Public & Private groups with category filters, tags, semester, and cover images.
 - Instant join for public groups; request/approval workflow for private groups.
+- Group admins can invite students directly into a private group (search by name, email, or course).
 - Group detail tabs: Posts & Pinned Announcements, Members list, Shared Materials, Collaborative Tasks, and Real-Time Group Chat.
 - Group Admin permissions: delete posts, post pinned announcements, manage join requests, remove members.
 
@@ -237,6 +252,8 @@ LockIn/
 - `POST /api/groups/:id/leave` — Leave study group
 - `GET /api/groups/:id/join-requests` — Review pending requests (Admin only)
 - `PUT /api/groups/:id/join-requests/:requestId` — Approve/Reject request
+- `GET /api/groups/:id/invite-candidates` — Search students who can be invited (Admin only)
+- `POST /api/groups/:id/invite` — Add a student directly to the group (Admin only)
 - `POST /api/groups/:id/announcements` — Create pinned announcement
 
 ### Study Materials (`/api/materials`)

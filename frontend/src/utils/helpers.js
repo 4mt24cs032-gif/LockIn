@@ -1,4 +1,5 @@
 import { formatDistanceToNow } from 'date-fns';
+import { ASSET_BASE_URL } from './env';
 
 /**
  * Format a date into a relative string (e.g. "5 minutes ago").
@@ -162,9 +163,9 @@ export function getAssetUrl(path) {
   if (/^https?:\/\//i.test(path) || path.startsWith('data:') || path.startsWith('blob:')) {
     return path;
   }
-  const baseUrl =
-    import.meta.env.VITE_SOCKET_URL ||
-    (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/api\/?$/, '');
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  return `${baseUrl}${normalizedPath}`;
+  if (!ASSET_BASE_URL) {
+    return normalizedPath;
+  }
+  return `${ASSET_BASE_URL.replace(/\/+$/, '')}${normalizedPath}`;
 }

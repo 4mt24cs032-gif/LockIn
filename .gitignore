@@ -30,3 +30,6 @@ backend/uploads/*
 Thumbs.db
 .vscode/
 .idea/
+
+# Portable local database (mongod binaries, data, logs)
+.mongo/

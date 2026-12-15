@@ -334,7 +334,7 @@ export function DashboardPage() {
               <span className="text-xs font-semibold text-accent">{progressPercent}% done</span>
             </div>
 
-            <ProgressBar value={progressPercent} color="accent" size="md" />
+            <ProgressBar value={progressPercent} variant="success" size="md" />
 
             <div className="grid grid-cols-2 gap-3 mt-5">
               <div className="rounded-xl border border-border bg-surface-2 p-3 text-center">

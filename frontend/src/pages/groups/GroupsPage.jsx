@@ -148,6 +148,7 @@ export function GroupsPage() {
                 group={group}
                 currentUserId={user?._id || user?.id}
                 isMember={group.isJoined}
+                isPending={group.isPending}
                 onJoin={handleJoin}
                 onLeave={handleLeave}
               />

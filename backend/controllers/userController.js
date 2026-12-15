@@ -4,6 +4,21 @@ const User = require('../models/User');
 const Connection = require('../models/Connection');
 const Notification = require('../models/Notification');
 
+const parseTagList = (val) => {
+  if (Array.isArray(val)) return val.map((s) => String(s).trim()).filter(Boolean);
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return parsed.map((s) => String(s).trim()).filter(Boolean);
+      } catch (_) {}
+    }
+    return trimmed.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+};
+
 // ─── setupProfile ─────────────────────────────────────────────────────────────
 const setupProfile = async (req, res, next) => {
   try {
@@ -16,22 +31,9 @@ const setupProfile = async (req, res, next) => {
     if (bio !== undefined) updateData.bio = bio;
     if (academicGoals !== undefined) updateData.academicGoals = academicGoals;
 
-    // Accept comma-separated strings or arrays
-    if (skills !== undefined) {
-      updateData.skills = Array.isArray(skills)
-        ? skills
-        : skills.split(',').map((s) => s.trim()).filter(Boolean);
-    }
-    if (interests !== undefined) {
-      updateData.interests = Array.isArray(interests)
-        ? interests
-        : interests.split(',').map((s) => s.trim()).filter(Boolean);
-    }
-    if (subjects !== undefined) {
-      updateData.subjects = Array.isArray(subjects)
-        ? subjects
-        : subjects.split(',').map((s) => s.trim()).filter(Boolean);
-    }
+    if (skills !== undefined) updateData.skills = parseTagList(skills);
+    if (interests !== undefined) updateData.interests = parseTagList(interests);
+    if (subjects !== undefined) updateData.subjects = parseTagList(subjects);
 
     // Handle profile picture upload
     if (req.file) {
@@ -68,21 +70,9 @@ const updateProfile = async (req, res, next) => {
     if (bio !== undefined) updateData.bio = bio;
     if (academicGoals !== undefined) updateData.academicGoals = academicGoals;
 
-    if (skills !== undefined) {
-      updateData.skills = Array.isArray(skills)
-        ? skills
-        : skills.split(',').map((s) => s.trim()).filter(Boolean);
-    }
-    if (interests !== undefined) {
-      updateData.interests = Array.isArray(interests)
-        ? interests
-        : interests.split(',').map((s) => s.trim()).filter(Boolean);
-    }
-    if (subjects !== undefined) {
-      updateData.subjects = Array.isArray(subjects)
-        ? subjects
-        : subjects.split(',').map((s) => s.trim()).filter(Boolean);
-    }
+    if (skills !== undefined) updateData.skills = parseTagList(skills);
+    if (interests !== undefined) updateData.interests = parseTagList(interests);
+    if (subjects !== undefined) updateData.subjects = parseTagList(subjects);
 
     if (req.file) {
       updateData.profilePicture = `/uploads/${req.file.filename}`;

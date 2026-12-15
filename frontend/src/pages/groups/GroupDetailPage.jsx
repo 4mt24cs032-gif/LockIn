@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
   Users,
   MessageSquare,
@@ -12,6 +12,7 @@ import {
   Trash2,
   Edit3,
   UserMinus,
+  UserPlus,
   Check,
   X,
   Upload,
@@ -20,6 +21,7 @@ import {
 import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../hooks/useSocket';
+import { useDebounce } from '../../hooks/useDebounce';
 import {
   getGroupById,
   joinGroup,
@@ -29,6 +31,8 @@ import {
   getJoinRequests,
   respondToJoinRequest,
   createAnnouncement,
+  getInviteCandidates,
+  inviteToGroup,
 } from '../../api/groups';
 import { getPosts, createPost } from '../../api/posts';
 import { getMaterials, uploadMaterial } from '../../api/materials';
@@ -53,10 +57,15 @@ export function GroupDetailPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { socket } = useSocket();
+  const [searchParams] = useSearchParams();
+
+  const VALID_TABS = ['posts', 'members', 'materials', 'tasks', 'chat'];
+  const tabParam = searchParams.get('tab') || '';
+  const initialTab = VALID_TABS.includes(tabParam) ? tabParam : 'posts';
 
   const [group, setGroup] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('posts');
+  const [activeTab, setActiveTab] = useState(initialTab);
 
   // Posts & Announcements
   const [posts, setPosts] = useState([]);
@@ -68,6 +77,14 @@ export function GroupDetailPage() {
 
   // Members & Join Requests
   const [joinRequests, setJoinRequests] = useState([]);
+
+  // Invitations (group admin)
+  const [showInviteModal, setShowInviteModal] = useState(false);
+  const [inviteSearch, setInviteSearch] = useState('');
+  const [inviteCandidates, setInviteCandidates] = useState([]);
+  const [inviteLoading, setInviteLoading] = useState(false);
+  const [invitingId, setInvitingId] = useState(null);
+  const debouncedInviteSearch = useDebounce(inviteSearch, 300);
 
   // Materials
   const [materials, setMaterials] = useState([]);
@@ -92,9 +109,9 @@ export function GroupDetailPage() {
   const [chatInput, setChatInput] = useState('');
   const chatBottomRef = useRef(null);
 
-  const fetchGroupData = async () => {
+  const fetchGroupData = async ({ silent = false } = {}) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const res = await getGroupById(id);
       const grp = res.data?.group || res.data;
       setGroup(grp);
@@ -105,7 +122,7 @@ export function GroupDetailPage() {
       toast.error('Group not found or error loading group');
       navigate('/groups');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -122,7 +139,7 @@ export function GroupDetailPage() {
         const tRes = await getTasks({ group: id });
         setTasks(tRes.data?.tasks || tRes.data || []);
       } else if (tab === 'members') {
-        if (grpData.isAdmin && grpData.type === 'Private') {
+        if (grpData.isAdmin) {
           const reqRes = await getJoinRequests(id);
           setJoinRequests(reqRes.data?.requests || reqRes.data || []);
         }
@@ -144,6 +161,13 @@ export function GroupDetailPage() {
   useEffect(() => {
     fetchGroupData();
   }, [id]);
+
+  // Keep tab in sync with ?tab= (e.g. notification links to the members tab).
+  useEffect(() => {
+    if (VALID_TABS.includes(tabParam) && tabParam !== activeTab) {
+      setActiveTab(tabParam);
+    }
+  }, [tabParam]);
 
   useEffect(() => {
     if (group) {
@@ -327,12 +351,53 @@ export function GroupDetailPage() {
     }
   };
 
+  // Load students who can be invited while the invite modal is open.
+  useEffect(() => {
+    if (!showInviteModal) return undefined;
+
+    let cancelled = false;
+    const loadCandidates = async () => {
+      setInviteLoading(true);
+      try {
+        const res = await getInviteCandidates(id, { search: debouncedInviteSearch });
+        if (!cancelled) setInviteCandidates(res.data?.users || []);
+      } catch (err) {
+        if (!cancelled) {
+          setInviteCandidates([]);
+          toast.error(err.response?.data?.message || 'Failed to load students');
+        }
+      } finally {
+        if (!cancelled) setInviteLoading(false);
+      }
+    };
+
+    loadCandidates();
+    return () => {
+      cancelled = true;
+    };
+  }, [showInviteModal, debouncedInviteSearch, id]);
+
+  const handleInvite = async (candidate) => {
+    try {
+      setInvitingId(candidate._id);
+      const res = await inviteToGroup(id, candidate._id);
+      toast.success(res.data?.message || 'Student added to the group');
+      setInviteCandidates((prev) => prev.filter((u) => u._id !== candidate._id));
+      await fetchGroupData({ silent: true });
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to invite student');
+    } finally {
+      setInvitingId(null);
+    }
+  };
+
   if (loading) {
     return <Spinner fullScreen label="Loading study group..." />;
   }
 
-  const isMember = group?.isMember;
-  const isAdmin = group?.isAdmin || user?.role === 'admin';
+  const isMember = !!group?.isMember;
+  const isAdmin = !!group?.isAdmin;
+  const canDelete = isAdmin || user?.role === 'admin';
 
   return (
     <div className="space-y-6">
@@ -383,20 +448,24 @@ export function GroupDetailPage() {
             {/* Actions */}
             <div className="flex items-center gap-2">
               {isAdmin && (
-                <>
-                  <Link to={`/groups/${id}/edit`}>
-                    <Button variant="secondary" size="sm">
-                      <Edit3 className="h-4 w-4 mr-1" /> Edit
-                    </Button>
-                  </Link>
-                  <Button variant="danger" size="sm" onClick={handleDeleteGroup}>
-                    <Trash2 className="h-4 w-4 mr-1" /> Delete
+                <Link to={`/groups/${id}/edit`}>
+                  <Button variant="secondary" size="sm">
+                    <Edit3 className="h-4 w-4 mr-1" /> Edit
                   </Button>
-                </>
+                </Link>
+              )}
+              {canDelete && (
+                <Button variant="danger" size="sm" onClick={handleDeleteGroup}>
+                  <Trash2 className="h-4 w-4 mr-1" /> Delete
+                </Button>
               )}
               {isMember ? (
                 <Button variant="ghost" size="sm" onClick={handleLeave} className="text-danger hover:bg-danger/10">
                   Leave Group
+                </Button>
+              ) : group?.isPending ? (
+                <Button variant="secondary" size="sm" disabled>
+                  Request Pending
                 </Button>
               ) : (
                 <Button variant="primary" size="sm" onClick={handleJoin}>
@@ -490,6 +559,17 @@ export function GroupDetailPage() {
       {/* Tab 2: Members & Requests */}
       {activeTab === 'members' && (
         <div className="space-y-6">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-lg font-bold font-display text-text">
+              Members ({group.members?.length || 0})
+            </h2>
+            {isAdmin && (
+              <Button variant="primary" size="sm" onClick={() => setShowInviteModal(true)}>
+                <UserPlus className="h-4 w-4 mr-1" /> Invite Member
+              </Button>
+            )}
+          </div>
+
           {/* Join Requests if Admin */}
           {isAdmin && joinRequests.length > 0 && (
             <div className="rounded-2xl border border-border bg-surface p-5 space-y-3">
@@ -821,6 +901,64 @@ export function GroupDetailPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+      {/* 5. Invite Member Modal */}
+      <Modal isOpen={showInviteModal} onClose={() => setShowInviteModal(false)} title="Invite a Student">
+        <div className="space-y-4">
+          <Input
+            label="Search students"
+            placeholder="Search by name, email, or course..."
+            value={inviteSearch}
+            onChange={(e) => setInviteSearch(e.target.value)}
+          />
+
+          <div className="max-h-80 overflow-y-auto divide-y divide-border rounded-xl border border-border">
+            {inviteLoading ? (
+              <div className="flex justify-center p-6">
+                <Spinner label="Loading students..." />
+              </div>
+            ) : inviteCandidates.length === 0 ? (
+              <p className="p-6 text-center text-xs text-text-muted">
+                {inviteSearch.trim()
+                  ? 'No matching students found.'
+                  : 'No students available to invite — everyone is already in this group.'}
+              </p>
+            ) : (
+              inviteCandidates.map((candidate) => (
+                <div key={candidate._id} className="flex items-center justify-between gap-3 p-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Avatar
+                      src={candidate.profilePicture}
+                      name={candidate.name}
+                      size="md"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-text">{candidate.name}</p>
+                      <p className="truncate text-[11px] text-text-muted">
+                        {candidate.course || 'Student'}
+                        {candidate.yearOfStudy ? ` • Year ${candidate.yearOfStudy}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={invitingId === candidate._id}
+                    onClick={() => handleInvite(candidate)}
+                  >
+                    <UserPlus className="mr-1 h-4 w-4" /> Invite
+                  </Button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="flex justify-end">
+            <Button type="button" variant="ghost" onClick={() => setShowInviteModal(false)}>
+              Done
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

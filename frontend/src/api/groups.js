@@ -22,3 +22,7 @@ export const respondToJoinRequest = (groupId, requestId, status) =>
   api.put(`/groups/${groupId}/join-requests/${requestId}`, { status });
 export const createAnnouncement = (groupId, data) =>
   api.post(`/groups/${groupId}/announcements`, data);
+export const getInviteCandidates = (groupId, params) =>
+  api.get(`/groups/${groupId}/invite-candidates`, { params });
+export const inviteToGroup = (groupId, userId) =>
+  api.post(`/groups/${groupId}/invite`, { userId });
