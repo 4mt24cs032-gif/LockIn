@@ -44,8 +44,13 @@ export function AuthProvider({ children }) {
       localStorage.setItem('user', JSON.stringify(fetchedUser));
       setUser(fetchedUser);
       return fetchedUser;
-    } catch {
-      clearAuth();
+    } catch (err) {
+      const status = err?.response?.status;
+      // Only a rejected/expired session should sign the user out. Transient
+      // failures (cold start, network, 429) keep the cached session alive.
+      if (status === 401 || status === 403) {
+        clearAuth();
+      }
       return null;
     } finally {
       setLoading(false);

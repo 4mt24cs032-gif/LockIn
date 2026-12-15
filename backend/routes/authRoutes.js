@@ -17,20 +17,32 @@ const {
 
 const router = express.Router();
 
-// ─── Rate limiter: 15 requests per 15 minutes ─────────────────────────────────
+// ─── Rate limiters ───────────────────────────────────────────────────────────
+// Only brute-force sensitive endpoints are limited. GET /me is called on every
+// app load, so limiting it used to log whole campuses out behind a shared IP.
+
+const rateLimitMessage = {
+  success: false,
+  message: 'Too many attempts from this network. Please wait a few minutes and try again.',
+};
+
+// Failed logins/resets only: successful sign-ins are not counted.
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 15,
+  max: 30,
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many requests from this IP, please try again after 15 minutes',
-  },
+  message: rateLimitMessage,
 });
 
-// Apply rate limiter to ALL auth routes
-router.use(authLimiter);
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: rateLimitMessage,
+});
 
 // ─── Validation rule sets ─────────────────────────────────────────────────────
 const registerValidation = [
@@ -55,21 +67,21 @@ const loginValidation = [
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
 // POST /api/auth/register
-router.post('/register', registerValidation, runValidation, register);
+router.post('/register', registerLimiter, registerValidation, runValidation, register);
 
 // POST /api/auth/login
-router.post('/login', loginValidation, runValidation, login);
+router.post('/login', authLimiter, loginValidation, runValidation, login);
 
 // POST /api/auth/logout
 router.post('/logout', logout);
 
 // POST /api/auth/forgot-password
-router.post('/forgot-password', forgotPassword);
+router.post('/forgot-password', authLimiter, forgotPassword);
 
 // PUT /api/auth/reset-password/:token
-router.put('/reset-password/:token', resetPassword);
+router.put('/reset-password/:token', authLimiter, resetPassword);
 
-// GET /api/auth/me  (protected)
+// GET /api/auth/me  (protected, intentionally not rate limited)
 router.get('/me', protect, getMe);
 
 module.exports = router;

@@ -38,7 +38,10 @@ export function LoginPage() {
         navigate(from, { replace: true });
       }
     } catch (err) {
-      const msg = err.response?.data?.message || 'Failed to sign in. Please check your credentials.';
+      const msg =
+        err.response?.status === 429
+          ? 'Too many attempts from this network. Wait a few minutes, then try again.'
+          : err.response?.data?.message || 'Failed to sign in. Please check your credentials.';
       toast.error(msg);
     } finally {
       setLoading(false);

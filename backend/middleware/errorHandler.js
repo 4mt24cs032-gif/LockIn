@@ -1,5 +1,9 @@
 const errorHandler = (err, req, res, next) => {
-  let statusCode = err.statusCode || 500;
+  // Controllers often call `res.status(403)` and then throw. Honour that
+  // explicit status instead of collapsing every thrown error into a 500.
+  const explicitStatus = res.statusCode && res.statusCode >= 400 ? res.statusCode : undefined;
+
+  let statusCode = err.statusCode || explicitStatus || 500;
   let message = err.message || 'Internal Server Error';
   let errors = undefined;
 

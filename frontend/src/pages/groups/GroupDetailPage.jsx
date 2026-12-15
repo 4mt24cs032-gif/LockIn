@@ -162,6 +162,28 @@ export function GroupDetailPage() {
     fetchGroupData();
   }, [id]);
 
+  // While a private-group request is pending, poll so that an admin approving
+  // it unlocks the page (and the chat) without a manual reload.
+  useEffect(() => {
+    if (!group?.isPending) return undefined;
+
+    const timer = setInterval(async () => {
+      try {
+        const res = await getGroupById(id);
+        const grp = res.data?.group || res.data;
+        if (grp?.isMember) {
+          setGroup(grp);
+          loadTabData(activeTab, grp);
+          toast.success(`You're in! Welcome to ${grp.name}.`);
+        }
+      } catch {
+        // Ignore transient errors while polling.
+      }
+    }, 8000);
+
+    return () => clearInterval(timer);
+  }, [group?.isPending, id, activeTab]);
+
   // Keep tab in sync with ?tab= (e.g. notification links to the members tab).
   useEffect(() => {
     if (VALID_TABS.includes(tabParam) && tabParam !== activeTab) {

@@ -60,6 +60,13 @@ export function GroupsPage() {
     fetchGroups();
   }, [debouncedSearch, category, page]);
 
+  // Refresh membership/pending badges when the user returns to this tab.
+  useEffect(() => {
+    const refresh = () => fetchGroups();
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [debouncedSearch, category, page]);
+
   const handleJoin = async (group) => {
     try {
       const res = await joinGroup(group._id);
