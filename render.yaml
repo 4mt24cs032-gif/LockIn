@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: lockin-api
+    runtime: node
+    plan: free
+    region: oregon
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_EXPIRE
+        value: 7d
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MONGO_URI
+        sync: false
+      - key: CLIENT_URL
+        value: https://lockin-blush-phi.vercel.app,https://lockin-sinchana-cec8.vercel.app
+      - key: SMTP_FROM
+        value: noreply@lockin.com
