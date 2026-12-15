@@ -2,7 +2,7 @@
 
 > **Study together. Stay locked in.**
 >
-> Repository: [github.com/4mt24cs201-cmd/LockIn](https://github.com/4mt24cs201-cmd/LockIn)
+> Repository: [github.com/4mt24cs032-gif/LockIn](https://github.com/4mt24cs032-gif/LockIn)
 
 LockIn is a full-stack student collaboration platform built with the **MERN** stack (MongoDB, Express, React, Node.js). It seamlessly combines:
 - 👥 **Study Groups** (like Discord servers with public/private circles, announcements & embedded chat)

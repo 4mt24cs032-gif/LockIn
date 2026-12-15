@@ -42,7 +42,7 @@ A deployed backend cannot reach `mongodb://127.0.0.1:27017`.
 
 1. Push this repository to GitHub:
    ```bash
-   git clone https://github.com/4mt24cs201-cmd/LockIn.git
+   git clone https://github.com/4mt24cs032-gif/LockIn.git
    ```
 2. In [Render](https://render.com), choose **New → Web Service** and connect the repository.
 3. Use these settings:
@@ -89,7 +89,7 @@ The free filesystem is ephemeral: files in `backend/uploads` disappear on redepl
 
 ## 3. Deploy the frontend to Vercel
 
-1. Go to [Vercel → Add New → Project](https://vercel.com/new) and import `4mt24cs201-cmd/LockIn`.
+1. Go to [Vercel → Add New → Project](https://vercel.com/new) and import `4mt24cs032-gif/LockIn`.
 2. Keep **Root Directory** at the repository root (`./`). `vercel.json` handles the `frontend/` build.
 3. The build settings are read from `vercel.json`:
    - Install: `cd frontend && npm install`
