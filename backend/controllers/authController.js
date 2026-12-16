@@ -5,23 +5,17 @@ const User = require('../models/User');
 const generateToken = require('../utils/generateToken');
 const sendEmail = require('../utils/sendEmail');
 
-// ─── register ────────────────────────────────────────────────────────────────
 const register = async (req, res, next) => {
   try {
     const { name, email, password, college, course, yearOfStudy } = req.body;
 
-    // Check for required fields (belt-and-suspenders; validation middleware runs first)
     if (!name || !email || !password || !college || !course || !yearOfStudy) {
       return res.status(400).json({ success: false, message: 'All fields are required' });
     }
-
-    // Duplicate email check
     const existing = await User.findOne({ email: email.toLowerCase().trim() });
     if (existing) {
       return res.status(400).json({ success: false, message: 'Email is already registered' });
     }
-
-    // Create user — password hashing handled by pre-save hook
     const user = await User.create({
       name,
       email,
@@ -152,7 +146,7 @@ const forgotPassword = async (req, res, next) => {
         `,
       });
     } catch (emailErr) {
-      // Roll back token if email fails so user can retry
+  
       user.resetPasswordToken = undefined;
       user.resetPasswordExpire = undefined;
       await user.save({ validateBeforeSave: false });
@@ -168,7 +162,6 @@ const forgotPassword = async (req, res, next) => {
   }
 };
 
-// ─── resetPassword ────────────────────────────────────────────────────────────
 const resetPassword = async (req, res, next) => {
   try {
     const { token } = req.params;
@@ -178,7 +171,7 @@ const resetPassword = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'New password is required' });
     }
 
-    // Hash the incoming token to match what is stored
+
     const hashedToken = crypto.createHash('sha256').update(token).digest('hex');
 
     const user = await User.findOne({
@@ -189,8 +182,6 @@ const resetPassword = async (req, res, next) => {
     if (!user) {
       return res.status(400).json({ success: false, message: 'Invalid or expired token' });
     }
-
-    // Set new password — pre-save hook will hash it
     user.password = password;
     user.resetPasswordToken = undefined;
     user.resetPasswordExpire = undefined;
@@ -203,11 +194,8 @@ const resetPassword = async (req, res, next) => {
     next(err);
   }
 };
-
-// ─── getMe ───────────────────────────────────────────────────────────────────
 const getMe = async (req, res, next) => {
   try {
-    // req.user is already populated by the protect middleware (no password)
     return res.status(200).json({ success: true, user: req.user });
   } catch (err) {
     next(err);
